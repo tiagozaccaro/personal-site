@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 
 import { NavMain } from "@/components/nav-main"
 import { NavSecondary } from "@/components/nav-secondary"
@@ -22,6 +23,11 @@ const data = {
       url: "/dashboard",
       icon: <LayoutDashboardIcon />,
     },
+    {
+      title: "MD to DOCX",
+      url: "/md-to-docx",
+      icon: <CommandIcon />,
+    },
   ],
   navSecondary: [
     {
@@ -37,7 +43,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton className="data-[slot=sidebar-menu-button]:p-1.5!" render={<a href="/" /> }>
+            <SidebarMenuButton className="data-[slot=sidebar-menu-button]:p-1.5!" render={<Link href="/" /> }>
               <CommandIcon className="size-5!" />
               <span className="text-base font-semibold">App</span>
             </SidebarMenuButton>
