@@ -146,7 +146,8 @@ export function ChartAreaInteractive() {
 
   React.useEffect(() => {
     if (isMobile) {
-      setTimeRange("7d")
+      // Defer setState to avoid synchronous state updates inside the effect
+      Promise.resolve().then(() => setTimeRange("7d"))
     }
   }, [isMobile])
 

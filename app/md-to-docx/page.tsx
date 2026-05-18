@@ -2,6 +2,7 @@
 
 import React, { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { FileProvider, InputFile, InputFileField, InputFileList, InputFileSubmit } from "@/components/ui/input-file"
 
 const defaultMd = `# Sample Document
 
@@ -22,16 +23,111 @@ export default function Page() {
   async function exportDocx() {
     setStatus("Generating...")
     try {
-      const unified = await import("unified")
-      // remark-parse has a default export
-      const remarkParseModule: any = await import("remark-parse")
-      const remarkParse = remarkParseModule.default ?? remarkParseModule
-      const m2d: any = await import("mdast2docx")
+      type Processor = { use: (plugin: unknown) => { parse: (s: string) => unknown } }
+      type ProcessorFactory = () => Processor
 
-      const mdast = unified.unified().use(remarkParse).parse(md)
-      const output = await m2d.toDocx(mdast)
+      const unifiedModule = await import("unified")
+      const maybeFactory = (unifiedModule as unknown as Record<string, unknown>).unified ?? (unifiedModule as unknown as Record<string, unknown>).default ?? unifiedModule
+      const remarkParseModule = (await import("remark-parse")) as unknown
+      const remarkParse = (remarkParseModule as { default?: unknown }).default ?? remarkParseModule
+      const m2d = (await import("mdast2docx")) as unknown
 
-      const blob = output as Blob
+      let processor: Processor
+      if (typeof maybeFactory === "function") {
+        processor = (maybeFactory as ProcessorFactory)()
+      } else if (typeof (maybeFactory as Record<string, unknown>).unified === "function") {
+        processor = ((maybeFactory as Record<string, unknown>).unified as ProcessorFactory)()
+      } else {
+        throw new Error("unified processor factory not found")
+      }
+
+      const mdast = processor.use(remarkParse).parse(md)
+
+      const plugins: unknown[] = []
+
+      async function tryLoad(name: string, exportName?: string): Promise<unknown | null> {
+        try {
+          // Map known optional packages to static imports so the bundler can resolve them
+          switch (name) {
+            case "@m2d/mermaid": {
+              const mod = (await import("@m2d/mermaid")) as unknown
+              const factory = exportName
+                ? ((mod as Record<string, unknown>)[exportName] ?? (mod as { default?: unknown }).default ?? mod)
+                : ((mod as { default?: unknown }).default ?? mod)
+              return typeof factory === "function" ? (factory as (...args: unknown[]) => unknown)() : factory
+            }
+            case "@m2d/html": {
+              const mod = (await import("@m2d/html")) as unknown
+              const factory = exportName
+                ? ((mod as Record<string, unknown>)[exportName] ?? (mod as { default?: unknown }).default ?? mod)
+                : ((mod as { default?: unknown }).default ?? mod)
+              return typeof factory === "function" ? (factory as (...args: unknown[]) => unknown)() : factory
+            }
+            case "@m2d/image": {
+              const mod = (await import("@m2d/image")) as unknown
+              const factory = exportName
+                ? ((mod as Record<string, unknown>)[exportName] ?? (mod as { default?: unknown }).default ?? mod)
+                : ((mod as { default?: unknown }).default ?? mod)
+              return typeof factory === "function" ? (factory as (...args: unknown[]) => unknown)() : factory
+            }
+            default:
+              // Unknown/unsupported dynamic import — return null so the feature is skipped
+              return null
+          }
+        } catch {
+          return null
+        }
+      }
+
+      const mermaid = await tryLoad("@m2d/mermaid", "mermaidPlugin")
+      const html = await tryLoad("@m2d/html", "htmlPlugin")
+      // Load image plugin but prefer creating it with a fixGeneratedSvg hook
+      let image: unknown | null = null
+      try {
+        const mod = await import("@m2d/image") as unknown
+        const factory = (mod as Record<string, unknown>).imagePlugin ?? (mod as { default?: unknown }).default ?? mod
+        if (typeof factory === "function") {
+          // Create plugin instance with SVG-fixer to extract inner <svg> when wrapped
+          image = (factory as (...args: unknown[]) => unknown)({
+            fixGeneratedSvg: (svg: string) => {
+              // Extract first <svg>...</svg>
+              const m = svg.match(/<svg[\s\S]*?<\/svg>/i)
+              let candidate = m ? m[0] : svg
+              // Replace HTML-style <br> with self-closing <br/> to be SVG-compliant
+              candidate = candidate.replace(/<br(?!\s*\/)>/gi, "<br/>")
+              // Remove any leading non-xml chars before <svg>
+              const idx = candidate.search(/<svg/i)
+              if (idx > 0) candidate = candidate.slice(idx)
+              return candidate
+            },
+          })
+        } else {
+          image = factory
+        }
+      } catch {
+        image = await tryLoad("@m2d/image", "imagePlugin")
+      }
+
+      if (mermaid) plugins.push(mermaid)
+      if (html) plugins.push(html)
+      if (image) plugins.push(image)
+
+      const m2dToDocx = (m2d as { toDocx?: (a: unknown, b?: unknown, c?: { plugins?: unknown[] }) => Promise<Blob> }).toDocx
+      if (!m2dToDocx) throw new Error("mdast2docx.toDocx not found")
+      let outputBlob: Blob | null = null
+      try {
+        outputBlob = await m2dToDocx(mdast, undefined, { plugins })
+      } catch (errAny) {
+        const msg = errAny instanceof Error ? errAny.message : String(errAny)
+        if (msg.includes("Invalid SVG") && plugins.length > 0) {
+          const filtered = plugins.filter((p) => p !== mermaid && p !== image && p !== html)
+          outputBlob = await m2dToDocx(mdast, undefined, { plugins: filtered })
+        } else {
+          throw errAny
+        }
+      }
+
+      const blob = outputBlob as Blob
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
@@ -42,10 +138,10 @@ export default function Page() {
       URL.revokeObjectURL(url)
 
       setStatus("Downloaded: document.docx")
-    } catch (err: any) {
+    } catch (err) {
       console.error(err)
       setStatus(
-        "Failed. Install: pnpm add mdast2docx unified remark-parse (or use your package manager)"
+        "Failed. Install: pnpm add mdast2docx unified remark-parse @m2d/mermaid @m2d/image (or use your package manager)"
       )
     }
   }
@@ -53,19 +149,20 @@ export default function Page() {
   return (
     <div className="p-4 max-w-3xl mx-auto">
       <h1 className="text-2xl font-semibold mb-4">Export Markdown to DOCX</h1>
-      <input
-        type="file"
-        accept=".md,.markdown,text/markdown"
-        className="mb-2"
-        onChange={(e) => {
-          const f = (e.target as HTMLInputElement).files?.[0]
-          if (f) {
-            const reader = new FileReader()
-            reader.onload = (ev) => setMd(String(ev.target?.result ?? ""))
-            reader.readAsText(f)
-          }
-        }}
-      />
+      <FileProvider>
+        <InputFile className="mb-2">
+          <InputFileField accept=".md,.markdown,text/markdown" multiple={false} />
+          <InputFileList />
+          <InputFileSubmit onSubmit={(files) => {
+            const f = files?.[0]
+            if (f) {
+              const reader = new FileReader()
+              reader.onload = (ev) => setMd(String(ev.target?.result ?? ""))
+              reader.readAsText(f)
+            }
+          }} />
+        </InputFile>
+      </FileProvider>
       <textarea
         className="w-full h-64 p-2 border rounded mb-3 font-mono"
         value={md}
