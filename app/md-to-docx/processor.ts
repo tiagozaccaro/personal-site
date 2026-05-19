@@ -122,23 +122,43 @@ export async function renderCodeToSvg(code: string, lang?: string) {
 
   const buildSvg = (tokenLines: Array<Array<{ text: string; color?: string }>>) => {
     const maxLineLength = tokenLines.reduce((m, l) => Math.max(m, l.reduce((mm, t) => mm + t.text.length, 0)), 0)
-    const widthPx = Math.min(1400, Math.max(240, Math.round(maxLineLength * estCharWidth + padding * 2)))
-    const heightPx = Math.max(40, tokenLines.length * lineHeight + padding * 2)
-    const bg = "#2E3440"
-    const defaultFg = "#D8DEE9"
+    const contentWidth = Math.round(maxLineLength * estCharWidth)
+    const cardPadding = padding
+    const topBarHeight = 34
+    const radius = 12
+    const widthPx = Math.min(1400, Math.max(320, contentWidth + cardPadding * 2))
+    const heightPx = Math.max(60, tokenLines.length * lineHeight + cardPadding * 2 + topBarHeight)
 
-    const content = tokenLines
+    const cardBg = "#2E3440"
+    const topBarBg = "#3B4252"
+    const defaultFg = "#D8DEE9"
+    const accent = "#A3BE8C"
+
+    const codeGroup = tokenLines
       .map((tokens, i) => {
-        const y = padding + i * lineHeight + fontSize
+        const y = cardPadding + topBarHeight + i * lineHeight + fontSize
         const tspans = tokens.map((t) => {
           const colorAttr = t.color ? ` fill=\"${t.color}\"` : ""
           return `<tspan${colorAttr}>${xmlEscape(t.text)}</tspan>`
         }).join("")
-        return `<text xml:space=\"preserve\" x=\"${padding}\" y=\"${y}\" font-family=\"ui-monospace, SFMono-Regular, Menlo, Monaco, 'Roboto Mono', 'Courier New', monospace\" font-size=\"${fontSize}px\" fill=\"${defaultFg}\">${tspans}</text>`
+        return `<text xml:space=\"preserve\" x=\"${cardPadding}\" y=\"${y}\" font-family=\"ui-monospace, SFMono-Regular, Menlo, Monaco, 'Roboto Mono', 'Courier New', monospace\" font-size=\"${fontSize}px\" fill=\"${defaultFg}\">${tspans}</text>`
       })
       .join("\n")
 
-    return `<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${widthPx}\" height=\"${heightPx}\" viewBox=\"0 0 ${widthPx} ${heightPx}\">\n  <rect width=\"100%\" height=\"100%\" fill=\"${bg}\"/>\n  ${content}\n</svg>`
+    const windowDots = `
+      <g transform=\"translate(${cardPadding + 12}, ${topBarHeight / 2})\" fill=\"#E06C75\">\n        <circle cx=\"0\" cy=\"0\" r=\"6\" fill=\"#FF5F56\" />\n        <circle cx=\"18\" cy=\"0\" r=\"6\" fill=\"#FFBD2E\" />\n        <circle cx=\"36\" cy=\"0\" r=\"6\" fill=\"#27C93F\" />\n      </g>`
+
+    const langLabel = (lang ?? 'code').toString()
+    const langText = `<text x=\"${widthPx - cardPadding}\" y=\"${topBarHeight / 2 + 6}\" font-family=\"ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial\" font-size=\"12px\" fill=\"${defaultFg}\" text-anchor=\"end\">${xmlEscape(langTextFallback(langText ?? langLabel))}</text>`
+
+    // helper to ensure a short label
+    function langTextFallback(s: string) { try { return String(s).split(/\s|\//)[0].toUpperCase() } catch { return String(s) } }
+
+    const svg = `<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${widthPx}\" height=\"${heightPx}\" viewBox=\"0 0 ${widthPx} ${heightPx}\">\n  <defs>\n    <filter id=\"shadow\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\">\n      <feDropShadow dx=\"0\" dy=\"6\" stdDeviation=\"12\" flood-color=\"#000000\" flood-opacity=\"0.5\"/>\n    </filter>\n  </defs>\n  <rect x=\"0\" y=\"0\" width=\"${widthPx}\" height=\"${heightPx}\" rx=\"${radius}\" fill=\"${cardBg}\" filter=\"url(#shadow)\" />\n  <rect x=\"0\" y=\"0\" width=\"${widthPx}\" height=\"${topBarHeight}\" rx=\"${radius}\" ry=\"${radius}\" fill=\"${topBarBg}\" />\n  ${windowDots}\n  <g>
+    ${codeGroup}
+  </g>\n  <text x=\"${widthPx - cardPadding}\" y=\"${topBarHeight / 2 + 6}\" font-family=\"ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial\" font-size=\"12px\" fill=\"${defaultFg}\" text-anchor=\"end\">${xmlEscape(langTextFallback(langLabel))}</text>\n</svg>`
+
+    return svg
   }
 
   // Attempt to use shiki for highlighted HTML first; extract computed colors
